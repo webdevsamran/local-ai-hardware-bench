@@ -1,39 +1,65 @@
-# AIHWBench — Local AI Hardware Benchmark for LLMs on CPU, GPU and NPU
+# AIHWBench
 
 <!-- badges -->
 [![CI](https://github.com/webdevsamran/local-ai-hardware-bench/actions/workflows/ci.yml/badge.svg)](https://github.com/webdevsamran/local-ai-hardware-bench/actions/workflows/ci.yml)
-[![CodeQL](https://github.com/webdevsamran/local-ai-hardware-bench/actions/workflows/codeql.yml/badge.svg)](https://github.com/webdevsamran/local-ai-hardware-bench/actions/workflows/codeql.yml)
 [![Release](https://img.shields.io/github/v/release/webdevsamran/local-ai-hardware-bench?sort=semver)](https://github.com/webdevsamran/local-ai-hardware-bench/releases)
 [![License](https://img.shields.io/github/license/webdevsamran/local-ai-hardware-bench)](https://github.com/webdevsamran/local-ai-hardware-bench/blob/main/LICENSE)
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue)](pyproject.toml)
 [![Coverage floor](https://img.shields.io/badge/coverage%20floor-68%25-informational)](pyproject.toml)
 <!-- /badges -->
 
-**Measure how fast a local LLM actually runs on your own machine — tokens per
-second, time to first token, VRAM use and watts — then find out whether your
-number can honestly be compared to anyone else's.**
+**How fast does a language model run on your own computer?**
 
-AIHWBench is a vendor-neutral, reproducible **local AI benchmark** for
-llama.cpp, Ollama, ONNX Runtime, OpenVINO, LM Studio, vLLM and fifteen more
-runtimes — 21 backends in all — across consumer GPUs, CPUs, integrated
-graphics, **NPUs in AI PCs**, workstations, mini PCs and edge accelerators. It runs offline, publishes the
-raw data, and refuses to print a comparison it cannot justify.
+It measures tokens per second, time to first token, graphics memory and power, and
+tells you whether your number can fairly be compared with someone else's. It runs
+offline with llama.cpp, Ollama, ONNX Runtime, OpenVINO, LM Studio, vLLM and fifteen
+more runtimes, on graphics cards, processors and **NPUs in AI PCs**.
 
-> Created and maintained by **[@webdevsamran](https://github.com/webdevsamran)**
-> (Original Creator · Founder · Lead Maintainer), with contributions from the
-> open-source community. **[Sponsor this project](#sponsor-this-project)** ·
-> **[Lend hardware](docs/hardware-needed.md)** · **[Credits](CREDITS.md)**
+```bash
+git clone https://github.com/webdevsamran/local-ai-hardware-bench && cd local-ai-hardware-bench
+pip install -e .
+aihwbench doctor
+aihwbench benchmark --runtime ollama --model qwen2.5:0.5b-instruct-q4_K_M
+```
 
-**[Live dashboard and leaderboard →](https://webdevsamran.github.io/local-ai-hardware-bench/)**
+**[Live dashboard and leaderboard](https://webdevsamran.github.io/local-ai-hardware-bench/)**
+
+## What has actually been measured
+
+Results are only claimed for machines where benchmarks genuinely ran. There are
+currently **9 published results** in [`results/published/`](results/published),
+all from one reference machine — which is exactly why more hardware is the
+project's single biggest need.
+
+| Platform | CPU | GPU | RAM | Status |
+| --- | --- | --- | --- | --- |
+| Acer Predator PT516-52s | Intel Core i9-12900H | NVIDIA RTX 3080 Ti Laptop (16 GB) | 32 GB | **Tested** |
+
+Three measured studies you can read without installing anything:
+
+- **[The offload cliff](docs/results/offload-cliff-rtx3080ti.md)** — throughput
+  against GPU layers. Generation runs **64.4 tok/s on CPU and 371.9 tok/s fully
+  offloaded**, but the curve is not smooth: one adjacent step costs 39.6%, and
+  `-ngl 24` on a 24-block model is *not* full offload.
+- **[KV-cache quantization](docs/results/kv-cache-rtx3080ti.md)** — nine K/V
+  dtype combinations at 32K context. `q4_0` for both caches cuts the cache
+  71.9% with no measurable throughput cost; every asymmetric configuration is
+  worse than both symmetric ones around it.
+- **[Three devices, one model](docs/results/openvino-three-devices.md)** — CPU,
+  integrated GPU and discrete GPU running the same OpenVINO IR, including the
+  device where greedy decoding did not reproduce.
+
+See [docs/compatibility-matrix.md](docs/compatibility-matrix.md) for the full
+runtime × platform matrix, including what is *not* tested yet.
 
 ---
 
 ## Contents
 
+- [What has actually been measured](#what-has-actually-been-measured)
 - [What AIHWBench answers](#what-aihwbench-answers)
 - [Install and run your first benchmark](#install-and-run-your-first-benchmark)
 - [How it compares to MLPerf Client, LocalScore and llama-bench](#how-it-compares-to-mlperf-client-localscore-and-llama-bench)
-- [What has actually been measured](#what-has-actually-been-measured)
 - [Supported runtimes and hardware](#supported-runtimes-and-hardware)
 - [Metrics captured](#metrics-captured)
 - [Comparison safety — the part nobody else does](#comparison-safety--the-part-nobody-else-does)
@@ -124,34 +150,6 @@ Nine projects are tracked in
 [`docs/competitive-analysis.md`](docs/competitive-analysis.md), regenerated from
 the GitHub API rather than hand-maintained, and committed to
 [`data/competitor-meta.json`](data/competitor-meta.json).
-
-## What has actually been measured
-
-Results are only claimed for machines where benchmarks genuinely ran. There are
-currently **9 published results** in [`results/published/`](results/published),
-all from one reference machine — which is exactly why more hardware is the
-project's single biggest need.
-
-| Platform | CPU | GPU | RAM | Status |
-| --- | --- | --- | --- | --- |
-| Acer Predator PT516-52s | Intel Core i9-12900H | NVIDIA RTX 3080 Ti Laptop (16 GB) | 32 GB | **Tested** |
-
-Three measured studies you can read without installing anything:
-
-- **[The offload cliff](docs/results/offload-cliff-rtx3080ti.md)** — throughput
-  against GPU layers. Generation runs **64.4 tok/s on CPU and 371.9 tok/s fully
-  offloaded**, but the curve is not smooth: one adjacent step costs 39.6%, and
-  `-ngl 24` on a 24-block model is *not* full offload.
-- **[KV-cache quantization](docs/results/kv-cache-rtx3080ti.md)** — nine K/V
-  dtype combinations at 32K context. `q4_0` for both caches cuts the cache
-  71.9% with no measurable throughput cost; every asymmetric configuration is
-  worse than both symmetric ones around it.
-- **[Three devices, one model](docs/results/openvino-three-devices.md)** — CPU,
-  integrated GPU and discrete GPU running the same OpenVINO IR, including the
-  device where greedy decoding did not reproduce.
-
-See [docs/compatibility-matrix.md](docs/compatibility-matrix.md) for the full
-runtime × platform matrix, including what is *not* tested yet.
 
 ## Supported runtimes and hardware
 
@@ -703,6 +701,11 @@ If this benchmark contributed to published work, cite it via
 from it.
 
 ## License & attribution
+
+Created and maintained by **[@webdevsamran](https://github.com/webdevsamran)**
+(original creator, founder, lead maintainer), with contributions from the
+open-source community. You can [sponsor this project](#sponsor-this-project) or
+[lend hardware](docs/hardware-needed.md).
 
 Apache-2.0 — see [LICENSE](LICENSE) and [NOTICE](NOTICE). Created by
 [@webdevsamran](https://github.com/webdevsamran); see [AUTHORS.md](AUTHORS.md),

@@ -40,6 +40,7 @@ import sys
 import threading
 import time
 import traceback
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -110,20 +111,28 @@ def smi_snapshot(device: str) -> dict[str, Any] | None:
     try:
         info = json.loads(
             subprocess.check_output(
-                ["furiosa-smi", "info", "--format", "json"], text=True, timeout=5,
+                ["furiosa-smi", "info", "--format", "json"],
+                text=True,
+                timeout=5,
                 stderr=subprocess.DEVNULL,
             )
         )
         status = json.loads(
             subprocess.check_output(
-                ["furiosa-smi", "status", "--format", "json"], text=True, timeout=5,
+                ["furiosa-smi", "status", "--format", "json"],
+                text=True,
+                timeout=5,
                 stderr=subprocess.DEVNULL,
             )
         )
     except Exception:  # noqa: BLE001
         return None
-    idev = next((d for d in info if d.get("dev_name") == device), info[0] if info else {})
-    sdev = next((d for d in status if d.get("device") == device), status[0] if status else {})
+    idev: dict[str, Any] = next(
+        (d for d in info if d.get("dev_name") == device), info[0] if info else {}
+    )
+    sdev: dict[str, Any] = next(
+        (d for d in status if d.get("device") == device), status[0] if status else {}
+    )
     pes = [float(p.get("pe_utilization", 0.0)) for p in sdev.get("pe_utilizations", [])]
     mem = sdev.get("memory", {}) or {}
     return {
@@ -148,7 +157,7 @@ class Sampler:
         self._stop = threading.Event()
         self._t: threading.Thread | None = None
 
-    def __enter__(self) -> "Sampler":
+    def __enter__(self) -> Sampler:
         self.samples = []
         self._stop.clear()
         self._t = threading.Thread(target=self._loop, daemon=True)
@@ -187,8 +196,11 @@ def idle_baseline(device: str, seconds: float = 5.0) -> dict[str, Any]:
     with Sampler(device, 0.5) as s:
         time.sleep(seconds)
     out = s.summary()
-    return {"idle_power_w": out["avg_power_w"], "idle_temp_c": out["peak_temp_c"],
-            "samples": out["power_samples"]}
+    return {
+        "idle_power_w": out["avg_power_w"],
+        "idle_temp_c": out["peak_temp_c"],
+        "samples": out["power_samples"],
+    }
 
 
 # --------------------------------------------------------------------------- #
@@ -206,8 +218,13 @@ class TokenSource:
 # --------------------------------------------------------------------------- #
 # Engine construction
 # --------------------------------------------------------------------------- #
-def build_llm(model_id: str, *, overlap: bool, npu_queue_limit: int | None,
-              extra: dict[str, Any] | None = None):
+def build_llm(
+    model_id: str,
+    *,
+    overlap: bool,
+    npu_queue_limit: int | None,
+    extra: dict[str, Any] | None = None,
+) -> tuple[Any, float, dict[str, Any]]:
     from furiosa_llm import LLM
     from furiosa_llm.metadata.config_types import (
         PrefixCacheConfig,
@@ -239,8 +256,9 @@ def build_llm(model_id: str, *, overlap: bool, npu_queue_limit: int | None,
 # --------------------------------------------------------------------------- #
 # Generative measurements
 # --------------------------------------------------------------------------- #
-async def _one_request(engine, prompt: dict[str, Any], osl: int, req_id: str,
-                       timeout: float) -> dict[str, Any]:
+async def _one_request(
+    engine: Any, prompt: dict[str, Any], osl: int, req_id: str, timeout: float
+) -> dict[str, Any]:
     from furiosa_llm import SamplingParams
 
     sp = SamplingParams(max_tokens=osl, min_tokens=osl, ignore_eos=True, temperature=0.0)
@@ -285,16 +303,36 @@ async def _one_request(engine, prompt: dict[str, Any], osl: int, req_id: str,
     }
 
 
-async def single_stream_shape(engine, toks: TokenSource, isl: int, osl: int, runs: int,
-                              warmup: int, device: str, timeout: float) -> dict[str, Any]:
+async def single_stream_shape(
+    engine: Any,
+    toks: TokenSource,
+    isl: int,
+    osl: int,
+    runs: int,
+    warmup: int,
+    device: str,
+    timeout: float,
+) -> dict[str, Any]:
     for w in range(warmup):
-        await _one_request(engine, {"prompt_token_ids": toks.seq(isl)}, osl,
-                           f"ss-w-{isl}-{osl}-{w}-{time.time_ns()}", timeout)
+        await _one_request(
+            engine,
+            {"prompt_token_ids": toks.seq(isl)},
+            osl,
+            f"ss-w-{isl}-{osl}-{w}-{time.time_ns()}",
+            timeout,
+        )
     recs = []
     with Sampler(device) as s:
         for i in range(runs):
-            recs.append(await _one_request(engine, {"prompt_token_ids": toks.seq(isl)}, osl,
-                                           f"ss-{isl}-{osl}-{i}-{time.time_ns()}", timeout))
+            recs.append(
+                await _one_request(
+                    engine,
+                    {"prompt_token_ids": toks.seq(isl)},
+                    osl,
+                    f"ss-{isl}-{osl}-{i}-{time.time_ns()}",
+                    timeout,
+                )
+            )
     tel = s.summary()
     ttft = [r["ttft_ms"] for r in recs]
     tpot = [r["tpot_ms"] for r in recs if r["tpot_ms"] is not None]
@@ -332,18 +370,32 @@ async def single_stream_shape(engine, toks: TokenSource, isl: int, osl: int, run
         "e2e_stddev_ms": _r(_std(e2e), 3),
         **tel,
         "efficiency_tok_s_per_w": _r(dmean / tel["avg_power_w"], 3)
-        if dmean and tel.get("avg_power_w") else None,
+        if dmean and tel.get("avg_power_w")
+        else None,
         "per_run": [
-            {k: _r(v, 3) if isinstance(v, float) else v for k, v in r.items()
-             if k not in ("itls_ms", "t_start", "t_end")}
+            {
+                k: _r(v, 3) if isinstance(v, float) else v
+                for k, v in r.items()
+                if k not in ("itls_ms", "t_start", "t_end")
+            }
             for r in recs
         ],
     }
 
 
-async def concurrency_point(engine, toks: TokenSource, c: int, isl: int, osl: int,
-                            runs: int, device: str, timeout: float, slo: float,
-                            prompt_factory=None, label: str = "text") -> dict[str, Any]:
+async def concurrency_point(
+    engine: Any,
+    toks: TokenSource,
+    c: int,
+    isl: int,
+    osl: int,
+    runs: int,
+    device: str,
+    timeout: float,
+    slo: float,
+    prompt_factory: Callable[[int], dict[str, Any]] | None = None,
+    label: str = "text",
+) -> dict[str, Any]:
     per_run = []
     all_reqs: list[dict[str, Any]] = []
     with Sampler(device) as s:
@@ -353,19 +405,27 @@ async def concurrency_point(engine, toks: TokenSource, c: int, isl: int, osl: in
                 for k in range(c)
             ]
             w0 = time.perf_counter()
-            reqs = await asyncio.gather(*[
-                _one_request(engine, prompts[k], osl, f"c{c}-r{i}-{k}-{time.time_ns()}", timeout)
-                for k in range(c)
-            ])
+            reqs = await asyncio.gather(
+                *[
+                    _one_request(
+                        engine, prompts[k], osl, f"c{c}-r{i}-{k}-{time.time_ns()}", timeout
+                    )
+                    for k in range(c)
+                ]
+            )
             wall = time.perf_counter() - w0
             out_toks = sum(r["output_tokens"] for r in reqs)
-            per_run.append({
-                "run": i + 1,
-                "wall_s": _r(wall, 3),
-                "output_tokens": out_toks,
-                "aggregate_output_tps": _r(out_toks / wall),
-                "aggregate_total_tps": _r((out_toks + sum((r["prompt_tokens"] or isl) for r in reqs)) / wall),
-            })
+            per_run.append(
+                {
+                    "run": i + 1,
+                    "wall_s": _r(wall, 3),
+                    "output_tokens": out_toks,
+                    "aggregate_output_tps": _r(out_toks / wall),
+                    "aggregate_total_tps": _r(
+                        (out_toks + sum((r["prompt_tokens"] or isl) for r in reqs)) / wall
+                    ),
+                }
+            )
             all_reqs.extend(reqs)
     tel = s.summary()
     ttft = [r["ttft_ms"] for r in all_reqs]
@@ -397,7 +457,8 @@ async def concurrency_point(engine, toks: TokenSource, c: int, isl: int, osl: in
         "meets_slo": bool(mean_user is not None and mean_user >= slo),
         **tel,
         "efficiency_tok_s_per_w": _r(agg / tel["avg_power_w"], 3)
-        if agg and tel.get("avg_power_w") else None,
+        if agg and tel.get("avg_power_w")
+        else None,
         "per_run": per_run,
     }
 
@@ -420,24 +481,31 @@ def capacity_at_slo(sweep: list[dict[str, Any]], slo: float) -> dict[str, Any]:
     }
 
 
-def _vlm_prompt(img_px: int, text: str = "Describe this image in detail."):
+def _vlm_prompt(img_px: int, text: str = "Describe this image in detail.") -> dict[str, Any]:
     from PIL import Image
 
     rng = random.Random(img_px * 7919 + time.time_ns() % 100000)
-    img = Image.new("RGB", (img_px, img_px),
-                    color=(rng.randrange(256), rng.randrange(256), rng.randrange(256)))
+    img = Image.new(
+        "RGB", (img_px, img_px), color=(rng.randrange(256), rng.randrange(256), rng.randrange(256))
+    )
     return {
         "prompt": "<|im_start|>user\n<|vision_start|><|image_pad|><|vision_end|>"
-                  f"{text}<|im_end|>\n<|im_start|>assistant\n",
+        f"{text}<|im_end|>\n<|im_start|>assistant\n",
         "multi_modal_data": {"image": img},
     }
 
 
-async def run_generative(args, result: dict[str, Any]) -> None:
+def _image_prompts(img_px: int) -> Callable[[int], dict[str, Any]]:
+    """Prompt factory for one image size; every call draws a fresh image."""
+    return lambda _index: _vlm_prompt(img_px)
+
+
+async def run_generative(args: argparse.Namespace, result: dict[str, Any]) -> None:
     from furiosa_llm import AsyncLLMEngine
 
-    llm, load_ms, flags = build_llm(args.model, overlap=not args.no_overlap,
-                                    npu_queue_limit=args.npu_queue_limit)
+    llm, load_ms, flags = build_llm(
+        args.model, overlap=not args.no_overlap, npu_queue_limit=args.npu_queue_limit
+    )
     result["runtime"]["flags"] = flags
     result["load_time_ms"] = _r(load_ms)
     engine = AsyncLLMEngine.from_llm(llm)
@@ -448,19 +516,30 @@ async def run_generative(args, result: dict[str, Any]) -> None:
     toks = TokenSource(args.seed)
     slo = args.slo
 
-    grid = [tuple(map(int, s.split("/"))) for s in args.grid.split(",")] if args.grid else DEFAULT_GRID
+    grid = (
+        [tuple(map(int, s.split("/"))) for s in args.grid.split(",")] if args.grid else DEFAULT_GRID
+    )
     matrix = []
     for isl, osl in grid:
         if max_len and isl + osl > max_len:
-            matrix.append({"input_tokens": isl, "output_tokens": osl,
-                           "error": f"exceeds max_model_len={max_len}"})
+            matrix.append(
+                {
+                    "input_tokens": isl,
+                    "output_tokens": osl,
+                    "error": f"exceeds max_model_len={max_len}",
+                }
+            )
             continue
         print(f"[grid] {isl}/{osl}", flush=True)
         try:
-            row = await single_stream_shape(engine, toks, isl, osl, args.runs, args.warmup,
-                                            args.device, args.timeout)
-            print(f"  ttft={row['ttft_mean_ms']} ms tpot={row['tpot_mean_ms']} ms "
-                  f"decode={row['decode_tps_mean']} tok/s pwr={row['avg_power_w']} W", flush=True)
+            row = await single_stream_shape(
+                engine, toks, isl, osl, args.runs, args.warmup, args.device, args.timeout
+            )
+            print(
+                f"  ttft={row['ttft_mean_ms']} ms tpot={row['tpot_mean_ms']} ms "
+                f"decode={row['decode_tps_mean']} tok/s pwr={row['avg_power_w']} W",
+                flush=True,
+            )
         except Exception as e:  # noqa: BLE001
             row = {"input_tokens": isl, "output_tokens": osl, "error": repr(e)[:300]}
             print(f"  ERROR {e!r}", flush=True)
@@ -468,24 +547,43 @@ async def run_generative(args, result: dict[str, Any]) -> None:
         _checkpoint(args, result)
     result["single_stream_isl_osl_matrix"] = matrix
 
-    conc = [int(x) for x in args.concurrency.split(",")] if args.concurrency else DEFAULT_CONCURRENCY
+    conc = (
+        [int(x) for x in args.concurrency.split(",")] if args.concurrency else DEFAULT_CONCURRENCY
+    )
     sweep = []
     # warm the batch path once
     try:
-        await concurrency_point(engine, toks, 8, args.conc_isl, 64, 1, args.device, args.timeout, slo)
+        await concurrency_point(
+            engine, toks, 8, args.conc_isl, 64, 1, args.device, args.timeout, slo
+        )
     except Exception:  # noqa: BLE001
         pass
     for c in conc:
         print(f"[conc] C={c} {args.conc_isl}/{args.conc_osl}", flush=True)
         try:
-            pt = await concurrency_point(engine, toks, c, args.conc_isl, args.conc_osl,
-                                         args.conc_runs, args.device, args.timeout * 4, slo)
-            print(f"  agg={pt['aggregate_output_tps']} tok/s user={pt['per_user_decode_tps_mean']} "
-                  f"ttft={pt['ttft_mean_ms']} tpot={pt['tpot_mean_ms']} pwr={pt['avg_power_w']} W",
-                  flush=True)
+            pt = await concurrency_point(
+                engine,
+                toks,
+                c,
+                args.conc_isl,
+                args.conc_osl,
+                args.conc_runs,
+                args.device,
+                args.timeout * 4,
+                slo,
+            )
+            print(
+                f"  agg={pt['aggregate_output_tps']} tok/s user={pt['per_user_decode_tps_mean']} "
+                f"ttft={pt['ttft_mean_ms']} tpot={pt['tpot_mean_ms']} pwr={pt['avg_power_w']} W",
+                flush=True,
+            )
         except Exception as e:  # noqa: BLE001
-            pt = {"concurrency": c, "input_tokens": args.conc_isl, "output_tokens": args.conc_osl,
-                  "error": repr(e)[:300]}
+            pt = {
+                "concurrency": c,
+                "input_tokens": args.conc_isl,
+                "output_tokens": args.conc_osl,
+                "error": repr(e)[:300],
+            }
             print(f"  ERROR {e!r}", flush=True)
         sweep.append(pt)
         result["concurrency_scaling_sweep"] = sweep
@@ -501,16 +599,32 @@ async def run_generative(args, result: dict[str, Any]) -> None:
                 print(f"[image] {px}x{px} C={c}", flush=True)
                 try:
                     pt = await concurrency_point(
-                        engine, toks, c, 0, args.image_osl, args.runs if c == 1 else args.conc_runs,
-                        args.device, args.timeout, slo,
-                        prompt_factory=lambda k, px=px: _vlm_prompt(px), label="image")
+                        engine,
+                        toks,
+                        c,
+                        0,
+                        args.image_osl,
+                        args.runs if c == 1 else args.conc_runs,
+                        args.device,
+                        args.timeout,
+                        slo,
+                        prompt_factory=_image_prompts(px),
+                        label="image",
+                    )
                     pt["resolution"] = f"{px}x{px}"
-                    print(f"  prompt_tokens={pt['prompt_tokens_observed_mean']} ttft={pt['ttft_mean_ms']} "
-                          f"user={pt['per_user_decode_tps_mean']} agg={pt['aggregate_output_tps']}",
-                          flush=True)
+                    print(
+                        f"  prompt_tokens={pt['prompt_tokens_observed_mean']} ttft={pt['ttft_mean_ms']} "
+                        f"user={pt['per_user_decode_tps_mean']} agg={pt['aggregate_output_tps']}",
+                        flush=True,
+                    )
                 except Exception as e:  # noqa: BLE001
-                    pt = {"resolution": f"{px}x{px}", "concurrency": c, "modality": "image",
-                          "output_tokens": args.image_osl, "error": repr(e)[:300]}
+                    pt = {
+                        "resolution": f"{px}x{px}",
+                        "concurrency": c,
+                        "modality": "image",
+                        "output_tokens": args.image_osl,
+                        "error": repr(e)[:300],
+                    }
                     print(f"  ERROR {e!r}", flush=True)
                 vis.append(pt)
                 result["vision_resolution_sweep"] = vis
@@ -526,14 +640,16 @@ async def run_generative(args, result: dict[str, Any]) -> None:
 # --------------------------------------------------------------------------- #
 # Pooling (embedding / reranker) measurements
 # --------------------------------------------------------------------------- #
-def run_pooling(args, result: dict[str, Any]) -> None:
+def run_pooling(args: argparse.Namespace, result: dict[str, Any]) -> None:
     llm, load_ms, flags = build_llm(args.model, overlap=False, npu_queue_limit=args.npu_queue_limit)
     flags["note"] = "overlap scheduling is not supported for pooling models; eager loop used"
     result["runtime"]["flags"] = flags
     result["load_time_ms"] = _r(load_ms)
     toks = TokenSource(args.seed)
     seqs = [int(x) for x in args.pool_seq.split(",")] if args.pool_seq else DEFAULT_POOL_SEQ
-    batches = [int(x) for x in args.pool_batch.split(",")] if args.pool_batch else DEFAULT_POOL_BATCH
+    batches = (
+        [int(x) for x in args.pool_batch.split(",")] if args.pool_batch else DEFAULT_POOL_BATCH
+    )
     is_score = args.task == "score"
     q_len = 32
 
@@ -583,10 +699,15 @@ def run_pooling(args, result: dict[str, Any]) -> None:
                     **tel,
                 }
                 row["efficiency_tok_s_per_w"] = (
-                    _r(row["tokens_per_second"] / tel["avg_power_w"], 2) if tel.get("avg_power_w") else None
+                    _r(row["tokens_per_second"] / tel["avg_power_w"], 2)
+                    if tel.get("avg_power_w")
+                    else None
                 )
-                print(f"  lat={row['latency_mean_ms']} ms tok/s={row['tokens_per_second']} "
-                      f"pwr={row['avg_power_w']} W", flush=True)
+                print(
+                    f"  lat={row['latency_mean_ms']} ms tok/s={row['tokens_per_second']} "
+                    f"pwr={row['avg_power_w']} W",
+                    flush=True,
+                )
             except Exception as e:  # noqa: BLE001
                 row = {"seq_len": seq_len, "batch_size": bs, "error": repr(e)[:300]}
                 print(f"  ERROR {e!r}", flush=True)
@@ -602,7 +723,9 @@ def run_pooling(args, result: dict[str, Any]) -> None:
 # --------------------------------------------------------------------------- #
 def _model_meta(model_id: str) -> dict[str, Any]:
     hf_home = Path(os.environ.get("HF_HOME", Path.home() / ".cache" / "huggingface"))
-    snaps = sorted((hf_home / "hub" / ("models--" + model_id.replace("/", "--")) / "snapshots").glob("*"))
+    snaps = sorted(
+        (hf_home / "hub" / ("models--" + model_id.replace("/", "--")) / "snapshots").glob("*")
+    )
     meta: dict[str, Any] = {"id": model_id, "name": model_id.split("/")[-1]}
     if not snaps:
         return meta
@@ -614,11 +737,16 @@ def _model_meta(model_id: str) -> dict[str, Any]:
             c = json.loads(cfg.read_text(encoding="utf-8"))
             meta["architecture"] = (c.get("architectures") or [None])[0]
             meta["family"] = c.get("model_type")
-            meta["torch_dtype"] = c.get("torch_dtype") or (c.get("text_config") or {}).get("torch_dtype")
+            meta["torch_dtype"] = c.get("torch_dtype") or (c.get("text_config") or {}).get(
+                "torch_dtype"
+            )
             q = c.get("quantization_config") or {}
-            meta["quantization"] = q.get("quant_method") or q.get("format") or meta.get("torch_dtype")
+            meta["quantization"] = (
+                q.get("quant_method") or q.get("format") or meta.get("torch_dtype")
+            )
             meta["max_position_embeddings"] = c.get("max_position_embeddings") or (
-                c.get("text_config") or {}).get("max_position_embeddings")
+                c.get("text_config") or {}
+            ).get("max_position_embeddings")
         except (OSError, ValueError):
             pass
     fxbs = sorted(snap.glob("*.fxb"))
@@ -684,52 +812,67 @@ def _runtime_version() -> str | None:
         return None
 
 
-def _checkpoint(args, result: dict[str, Any]) -> None:
+def _checkpoint(args: argparse.Namespace, result: dict[str, Any]) -> None:
     Path(args.out).write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
 
 
 def _canonical_metrics(result: dict[str, Any], canon: tuple[int, int]) -> dict[str, Any]:
     """Populate canonical aihwbench metric keys from the canonical shape only."""
     m: dict[str, Any] = {}
-    row = next((r for r in result.get("single_stream_isl_osl_matrix", [])
-                if (r.get("input_tokens"), r.get("output_tokens")) == canon and not r.get("error")), None)
+    row = next(
+        (
+            r
+            for r in result.get("single_stream_isl_osl_matrix", [])
+            if (r.get("input_tokens"), r.get("output_tokens")) == canon and not r.get("error")
+        ),
+        None,
+    )
     idle = result.get("idle", {}).get("idle_power_w")
     if row:
         e2e = [p["e2e_ms"] for p in row.get("per_run", [])]
-        m.update({
-            "ttft_ms": row["ttft_mean_ms"],
-            "ttft_stddev_ms": row["ttft_stddev_ms"],
-            "tpot_ms": row["tpot_mean_ms"],
-            "itl_ms": row["tpot_mean_ms"],
-            "itl_p50_ms": row["itl_p50_ms"],
-            "itl_p90_ms": row["itl_p90_ms"],
-            "itl_p99_ms": row["itl_p99_ms"],
-            "itl_max_ms": row["itl_max_ms"],
-            "inter_token_samples": row["itl_samples"],
-            "prompt_tokens_per_second": row["prefill_tps_mean"],
-            "prefill_latency_ms": row["ttft_mean_ms"],
-            "generation_tokens_per_second": row["decode_tps_mean"],
-            "generation_tps_stddev": row["decode_tps_stddev"],
-            "gen_tps_min": row["decode_tps_min"],
-            "gen_tps_max": row["decode_tps_max"],
-            "total_latency_ms": row["e2e_mean_ms"],
-            "median_latency_ms": row["e2e_p50_ms"],
-            "p50_latency_ms": row["e2e_p50_ms"],
-            "min_latency_ms": row["e2e_min_ms"],
-            "max_latency_ms": row["e2e_max_ms"],
-            "stddev_latency_ms": row["e2e_stddev_ms"],
-            "decode_duration_ms": _r(row["e2e_mean_ms"] - row["ttft_mean_ms"]) if row["e2e_mean_ms"] else None,
-            "average_power_watts": row["avg_power_w"],
-            "max_temperature_c": row["peak_temp_c"],
-            "peak_vram_mb": row["peak_hbm_used_mb"],
-            "avg_gpu_util_percent": row["avg_pe_util_pct"],
-            "performance_per_watt": row["efficiency_tok_s_per_w"],
-            "energy_joules_per_token": _r(row["avg_power_w"] / row["decode_tps_mean"], 4)
-            if row["avg_power_w"] and row["decode_tps_mean"] else None,
-            "throughput_inferences_per_second": _r(1000.0 / row["e2e_mean_ms"], 4) if row["e2e_mean_ms"] else None,
-            "requests_per_second": _r(1000.0 / row["e2e_mean_ms"], 4) if row["e2e_mean_ms"] else None,
-            "error_rate": 0.0,
-        })
+        m.update(
+            {
+                "ttft_ms": row["ttft_mean_ms"],
+                "ttft_stddev_ms": row["ttft_stddev_ms"],
+                "tpot_ms": row["tpot_mean_ms"],
+                "itl_ms": row["tpot_mean_ms"],
+                "itl_p50_ms": row["itl_p50_ms"],
+                "itl_p90_ms": row["itl_p90_ms"],
+                "itl_p99_ms": row["itl_p99_ms"],
+                "itl_max_ms": row["itl_max_ms"],
+                "inter_token_samples": row["itl_samples"],
+                "prompt_tokens_per_second": row["prefill_tps_mean"],
+                "prefill_latency_ms": row["ttft_mean_ms"],
+                "generation_tokens_per_second": row["decode_tps_mean"],
+                "generation_tps_stddev": row["decode_tps_stddev"],
+                "gen_tps_min": row["decode_tps_min"],
+                "gen_tps_max": row["decode_tps_max"],
+                "total_latency_ms": row["e2e_mean_ms"],
+                "median_latency_ms": row["e2e_p50_ms"],
+                "p50_latency_ms": row["e2e_p50_ms"],
+                "min_latency_ms": row["e2e_min_ms"],
+                "max_latency_ms": row["e2e_max_ms"],
+                "stddev_latency_ms": row["e2e_stddev_ms"],
+                "decode_duration_ms": _r(row["e2e_mean_ms"] - row["ttft_mean_ms"])
+                if row["e2e_mean_ms"]
+                else None,
+                "average_power_watts": row["avg_power_w"],
+                "max_temperature_c": row["peak_temp_c"],
+                "peak_vram_mb": row["peak_hbm_used_mb"],
+                "avg_gpu_util_percent": row["avg_pe_util_pct"],
+                "performance_per_watt": row["efficiency_tok_s_per_w"],
+                "energy_joules_per_token": _r(row["avg_power_w"] / row["decode_tps_mean"], 4)
+                if row["avg_power_w"] and row["decode_tps_mean"]
+                else None,
+                "throughput_inferences_per_second": _r(1000.0 / row["e2e_mean_ms"], 4)
+                if row["e2e_mean_ms"]
+                else None,
+                "requests_per_second": _r(1000.0 / row["e2e_mean_ms"], 4)
+                if row["e2e_mean_ms"]
+                else None,
+                "error_rate": 0.0,
+            }
+        )
         if m.get("energy_joules_per_token"):
             m["energy_joules_per_1k_tokens"] = _r(m["energy_joules_per_token"] * 1000.0, 2)
         if row["avg_power_w"] and row["e2e_mean_ms"]:
@@ -740,17 +883,23 @@ def _canonical_metrics(result: dict[str, Any], canon: tuple[int, int]) -> dict[s
     if pool and not row:
         b1 = next((r for r in pool if r["batch_size"] == 1), None)
         best = max(pool, key=lambda r: r["tokens_per_second"])
-        m.update({
-            "total_latency_ms": b1["latency_mean_ms"] if b1 else None,
-            "p50_latency_ms": b1["latency_p50_ms"] if b1 else None,
-            "throughput_inferences_per_second": best["requests_per_second"],
-            "requests_per_second": best["requests_per_second"],
-            "prompt_tokens_per_second": best["tokens_per_second"],
-            "average_power_watts": best["avg_power_w"],
-            "max_temperature_c": max((r["peak_temp_c"] for r in pool if r.get("peak_temp_c")), default=None),
-            "peak_vram_mb": max((r["peak_hbm_used_mb"] for r in pool if r.get("peak_hbm_used_mb")), default=None),
-            "error_rate": 0.0,
-        })
+        m.update(
+            {
+                "total_latency_ms": b1["latency_mean_ms"] if b1 else None,
+                "p50_latency_ms": b1["latency_p50_ms"] if b1 else None,
+                "throughput_inferences_per_second": best["requests_per_second"],
+                "requests_per_second": best["requests_per_second"],
+                "prompt_tokens_per_second": best["tokens_per_second"],
+                "average_power_watts": best["avg_power_w"],
+                "max_temperature_c": max(
+                    (r["peak_temp_c"] for r in pool if r.get("peak_temp_c")), default=None
+                ),
+                "peak_vram_mb": max(
+                    (r["peak_hbm_used_mb"] for r in pool if r.get("peak_hbm_used_mb")), default=None
+                ),
+                "error_rate": 0.0,
+            }
+        )
     if idle is not None:
         m["idle_power_watts"] = idle
         if m.get("average_power_watts"):
@@ -766,8 +915,12 @@ def main() -> int:
     ap.add_argument("--out", required=True)
     ap.add_argument("--vendor", default="furiosaai")
     ap.add_argument("--device", default="npu1")
-    ap.add_argument("--sdk-channel", default="release", help="release | beta (beta results are labelled)")
-    ap.add_argument("--no-overlap", action="store_true", help="disable overlap scheduling (not recommended)")
+    ap.add_argument(
+        "--sdk-channel", default="release", help="release | beta (beta results are labelled)"
+    )
+    ap.add_argument(
+        "--no-overlap", action="store_true", help="disable overlap scheduling (not recommended)"
+    )
     ap.add_argument("--npu-queue-limit", type=int, default=None)
     ap.add_argument("--runs", type=int, default=3)
     ap.add_argument("--warmup", type=int, default=1)
@@ -784,30 +937,42 @@ def main() -> int:
     ap.add_argument("--pool-runs", type=int, default=5)
     ap.add_argument("--timeout", type=float, default=600.0)
     ap.add_argument("--seed", type=int, default=20261021)
-    ap.add_argument("--note", action="append", default=[], help="free-text note recorded in the result")
+    ap.add_argument(
+        "--note", action="append", default=[], help="free-text note recorded in the result"
+    )
     args = ap.parse_args()
 
     slug = args.model.split("/")[-1].lower()
     try:
         from huggingface_hub import snapshot_download
+
         print(f"[prep] Ensuring model artifacts are present for {args.model}...", flush=True)
         snapshot_download(args.model)
     except Exception as e:
         print(f"[warn] snapshot_download for {args.model}: {e}", flush=True)
 
-    canon = tuple(int(x) for x in args.canonical.split("/"))
+    isl, osl = (int(x) for x in args.canonical.split("/"))
+    canon = (isl, osl)
     result: dict[str, Any] = {
         "schema_version": "2.1",
         "vendor_eval_version": "1",
-        "runner": {"name": "aihwbench.vendor_eval.furiosa_llm_runner", "version": RUNNER_VERSION,
-                   "argv": sys.argv[1:]},
+        "runner": {
+            "name": "aihwbench.vendor_eval.furiosa_llm_runner",
+            "version": RUNNER_VERSION,
+            "argv": sys.argv[1:],
+        },
         "run_id": f"{args.vendor}-{slug}-{args.sdk_channel}",
         "timestamp": _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "vendor": args.vendor,
         "task": args.task,
         "system": _system_info(args.device),
-        "runtime": {"name": "furiosa-llm", "backend": "furiosa_llm", "version": _runtime_version(),
-                    "sdk_channel": args.sdk_channel, "device": "npu"},
+        "runtime": {
+            "name": "furiosa-llm",
+            "backend": "furiosa_llm",
+            "version": _runtime_version(),
+            "sdk_channel": args.sdk_channel,
+            "device": "npu",
+        },
         "model": _model_meta(args.model),
         "workload": {
             "suite": "vendor-eval",
@@ -822,7 +987,7 @@ def main() -> int:
             "slo_tok_s_per_user": args.slo,
         },
         "power_methodology": "total accelerator power from furiosa-smi sampled every ~0.25 s during measured runs; "
-                             "efficiency = output tok/s / average accelerator W (no idle subtraction)",
+        "efficiency = output tok/s / average accelerator W (no idle subtraction)",
         "notes": args.note,
         "errors": [],
     }
@@ -836,7 +1001,9 @@ def main() -> int:
     except Exception as e:  # noqa: BLE001
         result["errors"].append(traceback.format_exc()[-2000:])
         print(f"FATAL {e!r}", flush=True)
-    result["model"].update({k: v for k, v in _model_meta(args.model).items() if k not in result["model"]})
+    result["model"].update(
+        {k: v for k, v in _model_meta(args.model).items() if k not in result["model"]}
+    )
     result["metrics"] = _canonical_metrics(result, canon)
     _checkpoint(args, result)
     print(f"[done] wrote {args.out}", flush=True)

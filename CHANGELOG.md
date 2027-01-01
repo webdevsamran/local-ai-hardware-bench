@@ -5,6 +5,17 @@ Format based on Keep a Changelog; versioning is SemVer.
 
 ## [Unreleased]
 
+### Fixed — lint, types and the dependency audit pass again
+
+The vendor evaluation code had landed with ten lint errors, five unformatted
+files and twelve type errors, and the web lock file had fallen behind published
+security fixes (21 advisories, two of them critical). The code is annotated,
+the lock file is updated inside the ranges `package.json` already allowed, and
+no check was relaxed to get there.
+
+`furiosa_llm_runner.py --canonical` now takes exactly two lengths. A third one
+used to be accepted and then never matched a measured point.
+
 ### Changed — editor configuration out of the repository, doctrine kept
 
 A tracked editor launch configuration was removed. It described one

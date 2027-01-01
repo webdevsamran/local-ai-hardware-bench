@@ -81,7 +81,9 @@ def main() -> int:
         log = out_dir / "logs" / f"{slug}.log"
         if args.skip_existing and out.exists():
             try:
-                if not json.loads(out.read_text()).get("errors") and json.loads(out.read_text()).get("metrics"):
+                if not json.loads(out.read_text()).get("errors") and json.loads(
+                    out.read_text()
+                ).get("metrics"):
                     print(f"[skip] {mid}", flush=True)
                     continue
             except ValueError:
@@ -89,7 +91,16 @@ def main() -> int:
         ev = evict_until(args.min_free_gb, {mid}, cache_path)
         if ev:
             print(f"[evict] {ev} -> free {free_gb(cache_path):.1f} GB", flush=True)
-        cmd = [sys.executable, args.runner, "--model", mid, "--task", entry["task"], "--out", str(out)]
+        cmd = [
+            sys.executable,
+            args.runner,
+            "--model",
+            mid,
+            "--task",
+            entry["task"],
+            "--out",
+            str(out),
+        ]
         cmd += plan.get("common_args", []) + entry.get("args", [])
         for n in entry.get("notes", []):
             cmd += ["--note", n]
@@ -99,7 +110,7 @@ def main() -> int:
             rc = subprocess.call(cmd, stdout=fh, stderr=subprocess.STDOUT)
         dur = time.time() - t0
         status.append({"model": mid, "rc": rc, "minutes": round(dur / 60, 1)})
-        print(f"[done] {mid} rc={rc} in {dur/60:.1f} min", flush=True)
+        print(f"[done] {mid} rc={rc} in {dur / 60:.1f} min", flush=True)
         (out_dir / "plan_status.json").write_text(json.dumps(status, indent=2), encoding="utf-8")
         time.sleep(10)  # let the device return to idle before the next idle baseline
     return 0

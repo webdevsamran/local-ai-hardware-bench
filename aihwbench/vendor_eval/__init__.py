@@ -10,12 +10,11 @@ Tenstorrent Wormhole/Blackhole, Intel Gaudi, Untether, SambaNova, Groq, etc.).
 
 from __future__ import annotations
 
-import dataclasses
-from dataclasses import dataclass, field
 import json
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Mapping, Sequence
-
+from typing import Any
 
 # Standard conversational SLO threshold (tokens/second per active stream)
 DEFAULT_CONVERSATIONAL_SLO_TPS: float = 40.0
@@ -85,7 +84,7 @@ class VendorModelSpec:
             display_name=str(data.get("display_name", "")),
             notes=list(data.get("notes", [])),
             args=list(data.get("args", [])),
-            isl_osl_grid=[tuple(x) for x in data.get("isl_osl_grid", [])],  # type: ignore
+            isl_osl_grid=[tuple(x) for x in data.get("isl_osl_grid", [])],
             concurrency_sweep=list(data.get("concurrency_sweep", [])),
             is_in_scope=bool(data.get("is_in_scope", True)),
         )

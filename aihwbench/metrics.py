@@ -181,7 +181,6 @@ METRIC_DESCRIPTIONS: dict[str, str] = {
 }
 
 
-
 class _Missing:
     """Sentinel distinguishing "metric absent" from a null value."""
 

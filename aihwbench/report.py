@@ -177,8 +177,12 @@ def render_detailed_report(result: dict[str, Any]) -> str:
 
     flags_str = runtime.get("flags")
     if isinstance(flags_str, dict):
-        flags_str = ", ".join(f"{k}={v}" for k, v in flags_str.items() if k != "scheduler_config_repr")
-    elif not flags_str and ("enable_overlap_scheduling" in runtime or "prefix_caching_requested" in runtime):
+        flags_str = ", ".join(
+            f"{k}={v}" for k, v in flags_str.items() if k != "scheduler_config_repr"
+        )
+    elif not flags_str and (
+        "enable_overlap_scheduling" in runtime or "prefix_caching_requested" in runtime
+    ):
         flags_str = f"overlap_scheduling={runtime.get('enable_overlap_scheduling')}, prefix_caching={runtime.get('prefix_caching_requested')}"
 
     lines.extend(
@@ -251,10 +255,16 @@ def render_detailed_report(result: dict[str, Any]) -> str:
             r_dtps = row.get("decode_tps_mean") or row.get("decode_tps")
             r_tpot = row.get("tpot_mean_ms") or row.get("tpot_ms")
             r_pwr = row.get("avg_power_w") or row.get("power_w")
-            r_eff = row.get("tokens_per_watt") or row.get("efficiency_tok_s_per_w") or (
-                round(float(r_dtps) / float(r_pwr), 2)
-                if isinstance(r_dtps, (int, float)) and isinstance(r_pwr, (int, float)) and r_pwr > 0
-                else None
+            r_eff = (
+                row.get("tokens_per_watt")
+                or row.get("efficiency_tok_s_per_w")
+                or (
+                    round(float(r_dtps) / float(r_pwr), 2)
+                    if isinstance(r_dtps, (int, float))
+                    and isinstance(r_pwr, (int, float))
+                    and r_pwr > 0
+                    else None
+                )
             )
             lines.append(
                 f"| {_fmt(r_isl)} | {_fmt(r_osl)} | {_fmt(r_runs)} | **{_fmt(r_ttft, ' ms')}** | {_fmt(r_ptps)} | **{_fmt(r_dtps)}** | {_fmt(r_tpot, ' ms')} | {_fmt(r_pwr, ' W')} | {_fmt(r_eff)} |"
@@ -292,20 +302,41 @@ def render_detailed_report(result: dict[str, Any]) -> str:
             c_osl = crow.get("output_tokens", 1024)
             c_mod = f" ({crow['modality']})" if crow.get("modality") else ""
             c_agg = crow.get("aggregate_output_tps")
-            c_pst = crow.get("per_user_decode_tps_mean") or crow.get("per_stream_decode_tps_p50") or crow.get("per_stream_tps")
-            c_slo = crow.get("meets_slo") if crow.get("meets_slo") is not None else crow.get("meets_40tps_per_user_slo")
+            c_pst = (
+                crow.get("per_user_decode_tps_mean")
+                or crow.get("per_stream_decode_tps_p50")
+                or crow.get("per_stream_tps")
+            )
+            c_slo = (
+                crow.get("meets_slo")
+                if crow.get("meets_slo") is not None
+                else crow.get("meets_40tps_per_user_slo")
+            )
             if c_slo is None and isinstance(c_pst, (int, float)):
                 c_slo = c_pst >= 40.0
             slo_str = "PASS" if c_slo else ("FAIL" if c_slo is False else "n/a")
             c_ttft = crow.get("ttft_mean_ms") or crow.get("ttft_p50_ms")
-            c_tpot = crow.get("tpot_mean_ms") or crow.get("tpot_p50_ms") or crow.get("tpot_ms") or (
-                round(1000.0 / float(c_pst), 2) if isinstance(c_pst, (int, float)) and c_pst > 0 else None
+            c_tpot = (
+                crow.get("tpot_mean_ms")
+                or crow.get("tpot_p50_ms")
+                or crow.get("tpot_ms")
+                or (
+                    round(1000.0 / float(c_pst), 2)
+                    if isinstance(c_pst, (int, float)) and c_pst > 0
+                    else None
+                )
             )
             c_pwr = crow.get("avg_power_w")
-            c_eff = crow.get("efficiency_tok_s_per_w") or crow.get("efficiency_tok_per_s_per_w") or (
-                round(float(c_agg) / float(c_pwr), 2)
-                if isinstance(c_agg, (int, float)) and isinstance(c_pwr, (int, float)) and c_pwr > 0
-                else None
+            c_eff = (
+                crow.get("efficiency_tok_s_per_w")
+                or crow.get("efficiency_tok_per_s_per_w")
+                or (
+                    round(float(c_agg) / float(c_pwr), 2)
+                    if isinstance(c_agg, (int, float))
+                    and isinstance(c_pwr, (int, float))
+                    and c_pwr > 0
+                    else None
+                )
             )
             lines.append(
                 f"| $C = {_fmt(c_val)}$ | `{c_isl}/{c_osl}{c_mod}` | **{_fmt(c_agg)}** | {_fmt(c_pst)} | `{slo_str}` | {_fmt(c_ttft, ' ms')} | {_fmt(c_tpot, ' ms')} | {_fmt(c_pwr, ' W')} | **{_fmt(c_eff)}** |"
@@ -350,9 +381,18 @@ def render_detailed_report(result: dict[str, Any]) -> str:
         for vrow in vis_sweep:
             if not isinstance(vrow, dict):
                 continue
-            v_ttft = vrow.get("vision_ttft_p50_ms") or vrow.get("ttft_mean_ms") or vrow.get("ttft_p50_ms")
+            v_ttft = (
+                vrow.get("vision_ttft_p50_ms")
+                or vrow.get("ttft_mean_ms")
+                or vrow.get("ttft_p50_ms")
+            )
             v_e2e = vrow.get("e2e_latency_p50_ms") or vrow.get("e2e_mean_ms")
-            v_tps = vrow.get("decode_tokens_per_second") or vrow.get("effective_tokens_per_second") or vrow.get("per_user_decode_tps_mean") or vrow.get("aggregate_output_tps")
+            v_tps = (
+                vrow.get("decode_tokens_per_second")
+                or vrow.get("effective_tokens_per_second")
+                or vrow.get("per_user_decode_tps_mean")
+                or vrow.get("aggregate_output_tps")
+            )
             lines.append(
                 f"| `{vrow.get('resolution', 'n/a')}` | {_fmt(vrow.get('vision_tokens', 256))} | $C = {_fmt(vrow.get('concurrency', 1))}$ | {_fmt(vrow.get('output_tokens', 128))} | **{_fmt(v_ttft, ' ms')}** | {_fmt(v_e2e, ' ms')} | **{_fmt(v_tps)}** |"
             )
@@ -401,7 +441,11 @@ def render_detailed_report(result: dict[str, Any]) -> str:
         for i, it in enumerate(iterations, start=1):
             if not isinstance(it, dict):
                 continue
-            lat = it.get("total_latency_ms") if it.get("total_latency_ms") is not None else it.get("latency_ms")
+            lat = (
+                it.get("total_latency_ms")
+                if it.get("total_latency_ms") is not None
+                else it.get("latency_ms")
+            )
             ttft_i = it.get("ttft_ms")
             tps_i = it.get("generation_tokens_per_second") or it.get("tokens_per_second")
             lines.append(

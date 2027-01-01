@@ -2,17 +2,15 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
-from aihwbench.report import render_detailed_report, render_report
+from aihwbench.report import render_detailed_report
 from aihwbench.vendor_eval import (
-    DEFAULT_CONVERSATIONAL_SLO_TPS,
-    ISLOSLPair,
     STANDARD_CONCURRENCY_SWEEP,
     STANDARD_ISL_OSL_GRID,
     STANDARD_POOLING_BATCH_SWEEP,
     STANDARD_POOLING_SEQ_SWEEP,
+    ISLOSLPair,
     VendorEvalPlan,
     VendorModelSpec,
     calculate_gross_efficiency,
